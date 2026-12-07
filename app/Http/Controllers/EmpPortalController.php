@@ -7,6 +7,9 @@ use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\Employee;
 use Carbon\Carbon;
+use App\Services\FaceCheckFailed;
+use App\Services\FaceVerifier;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
@@ -255,63 +258,164 @@ class EmpPortalController extends Controller
         $isAdmin = $employee->role === 'admin';
         $headerDate = $now->format('l, j M Y');
 
+        $faceEnrolled = app(FaceVerifier::class)->isEnrolled($employee->employee_id);
+        $office = [
+            'lat'      => config('services.office.lat'),
+            'lng'      => config('services.office.lng'),
+            'radius'   => config('services.office.radius_m'),
+            'geofence' => config('services.office.geofence'),
+        ];
+
         return view('portal', compact(
             'employee', 'isAdmin', 'headerDate', 'clock',
             'recentAttendances', 'recentLeaves',
-            'balances', 'leaveStatus', 'leaveTypes'
+            'balances', 'leaveStatus', 'leaveTypes',
+            'faceEnrolled', 'office'
         ));
     }
 
     // ================================================================
-    //  CLOCK IN
+    //  FACE: challenge + enrollment
     // ================================================================
-    public function clockIn(Request $request)
+    public function faceChallenge(Request $request, FaceVerifier $face)
     {
-        $request->validate(['type' => 'required|in:WFO,WFH']);
+        return response()->json($face->issueChallenge($request));
+    }
 
-        $employeeId = Auth::user()->employee_id;
-        $today      = Carbon::today('Asia/Jakarta')->toDateString();
-
-        $alreadyIn = Attendance::where('employee_id', $employeeId)
-            ->where('attendance_date', $today)->where('status', 'Check In')->exists();
-        if ($alreadyIn) return back()->withErrors(['msg' => 'Already clocked in today.']);
-
-        Attendance::create([
-            'employee_id'     => $employeeId,
-            'attendance_date' => $today,
-            'attendance_hour' => Carbon::now('Asia/Jakarta')->toTimeString(),
-            'type'            => $request->type,
-            'status'          => 'Check In',
+    public function enrollFace(Request $request, FaceVerifier $face)
+    {
+        $request->validate([
+            'nonce'    => 'required|string',
+            'frames'   => 'required|array|size:' . (config('services.face.enroll_frames') + 1),
+            'frames.*' => 'required|file|mimes:jpeg,jpg,png|max:3072',
         ]);
 
-        return back()->with('open_modal', 'success_clock_in');
+        $employeeId = Auth::user()->employee_id;
+
+        try {
+            $saved = $face->enroll($request, $employeeId);
+        } catch (FaceCheckFailed $e) {
+            return response()->json(['ok' => false, 'message' => $e->getMessage()], $e->status);
+        }
+
+        Log::info('Face enrolled', ['employee_id' => $employeeId, 'embeddings' => $saved]);
+
+        return response()->json(['ok' => true, 'modal' => 'success_enroll']);
     }
 
     // ================================================================
-    //  CLOCK OUT
+    //  CLOCK IN  (face + liveness + geofence)
     // ================================================================
-    public function clockOut()
+    public function clockIn(Request $request, FaceVerifier $face)
     {
+        $request->validate($this->clockRules() + ['type' => 'required|in:WFO,WFH']);
+
         $employeeId = Auth::user()->employee_id;
-        $today      = Carbon::today('Asia/Jakarta')->toDateString();
+        $now        = Carbon::now('Asia/Jakarta');
+        $today      = $now->toDateString();
 
-        $checkIn = Attendance::where('employee_id', $employeeId)
-            ->where('attendance_date', $today)->where('status', 'Check In')->first();
-        if (!$checkIn) return back()->withErrors(['msg' => 'No active check-in session found today.']);
+        $alreadyIn = Attendance::where('employee_id', $employeeId)
+            ->where('attendance_date', $today)->where('status', 'Check In')->exists();
+        if ($alreadyIn) return $this->clockFail('Already clocked in today.', 409);
 
-        $alreadyOut = Attendance::where('employee_id', $employeeId)
-            ->where('attendance_date', $today)->where('status', 'Check Out')->exists();
-        if ($alreadyOut) return back()->withErrors(['msg' => 'Already clocked out today.']);
+        if (!$face->isEnrolled($employeeId)) return $this->clockFail('Register your face before clocking in.', 409);
+
+        try {
+            $geo   = $face->checkLocation($request, $request->type);
+            $match = $face->verify($request, $employeeId);
+        } catch (FaceCheckFailed $e) {
+            return $this->clockFail($e->getMessage(), $e->status);
+        }
 
         Attendance::create([
             'employee_id'     => $employeeId,
             'attendance_date' => $today,
-            'attendance_hour' => Carbon::now('Asia/Jakarta')->toTimeString(),
+            'attendance_hour' => $now->toTimeString(),
+            'type'            => $request->type,
+            'status'          => 'Check In',
+        ] + $this->auditColumns($request, $match, $geo, $request->type, "{$employeeId}-in"));
+
+        return response()->json(['ok' => true, 'modal' => 'success_clock_in']);
+    }
+
+    // ================================================================
+    //  CLOCK OUT  (face + liveness, location recorded)
+    // ================================================================
+    public function clockOut(Request $request, FaceVerifier $face)
+    {
+        $request->validate($this->clockRules());
+
+        $employeeId = Auth::user()->employee_id;
+        $now        = Carbon::now('Asia/Jakarta');
+        $today      = $now->toDateString();
+
+        $checkIn = Attendance::where('employee_id', $employeeId)
+            ->where('attendance_date', $today)->where('status', 'Check In')->first();
+        if (!$checkIn) return $this->clockFail('No active check-in session found today.', 409);
+
+        $alreadyOut = Attendance::where('employee_id', $employeeId)
+            ->where('attendance_date', $today)->where('status', 'Check Out')->exists();
+        if ($alreadyOut) return $this->clockFail('Already clocked out today.', 409);
+
+        if (!$face->isEnrolled($employeeId)) return $this->clockFail('Register your face before clocking out.', 409);
+
+        try {
+            $geo   = $face->checkLocation($request, 'WFH');
+            $match = $face->verify($request, $employeeId);
+        } catch (FaceCheckFailed $e) {
+            return $this->clockFail($e->getMessage(), $e->status);
+        }
+
+        Attendance::create([
+            'employee_id'     => $employeeId,
+            'attendance_date' => $today,
+            'attendance_hour' => $now->toTimeString(),
             'type'            => $checkIn->type,
             'status'          => 'Check Out',
-        ]);
+        ] + $this->auditColumns($request, $match, $geo, $checkIn->type, "{$employeeId}-out"));
 
-        return back()->with('open_modal', 'success_clock_out');
+        return response()->json(['ok' => true, 'modal' => 'success_clock_out']);
+    }
+
+    private function clockRules(): array
+    {
+        return [
+            'nonce'    => 'required|string',
+            'frames'   => 'required|array|size:2',
+            'frames.*' => 'required|file|mimes:jpeg,jpg,png|max:3072',
+            'lat'      => 'nullable|numeric|between:-90,90',
+            'lng'      => 'nullable|numeric|between:-180,180',
+            'accuracy' => 'nullable|numeric|min:0',
+        ];
+    }
+
+    private function clockFail(string $message, int $status = 422)
+    {
+        return response()->json(['ok' => false, 'message' => $message], $status);
+    }
+
+    private function auditColumns(Request $request, array $match, array $geo, string $type, string $selfieName): array
+    {
+        $reasons = [];
+        if ($match['borderline'])                         $reasons[] = 'Borderline face match';
+        if ($type === 'WFH' && $geo['lat'] === null)      $reasons[] = 'Location not shared';
+        if ($type === 'WFO' && !config('services.office.geofence')) $reasons[] = 'Geofence disabled';
+
+        $date   = Carbon::now('Asia/Jakarta')->toDateString();
+        $selfie = $request->file('frames')[0]->storeAs("attendance/{$date}", "{$selfieName}.jpg", 'local');
+
+        return [
+            'face_distance'       => $match['distance'],
+            'matched_employee_id' => $match['matched'],
+            'liveness_passed'     => true,
+            'latitude'            => $geo['lat'],
+            'longitude'           => $geo['lng'],
+            'location_accuracy_m' => $geo['accuracy'],
+            'office_distance_m'   => $geo['office_distance'],
+            'selfie_path'         => $selfie ?: null,
+            'flagged'             => !empty($reasons),
+            'flag_reason'         => $reasons ? implode('; ', $reasons) : null,
+        ];
     }
 
     // ================================================================

@@ -10,20 +10,21 @@ jobs:
     runs-on: ubuntu-latest
     services:
       db:
-        image: mariadb:10.11
+        image: pgvector/pgvector:pg17
         env:
-          MARIADB_DATABASE: techmcrae
-          MARIADB_ROOT_PASSWORD: root
-        ports: ["3306:3306"]
+          POSTGRES_DB: techmcrae
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: root
+        ports: ["5432:5432"]
         options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-cmd="pg_isready -U postgres -d techmcrae"
           --health-interval=5s --health-timeout=5s --health-retries=20
     env:
-      DB_CONNECTION: mysql
+      DB_CONNECTION: pgsql
       DB_HOST: 127.0.0.1
-      DB_PORT: 3306
+      DB_PORT: 5432
       DB_DATABASE: techmcrae
-      DB_USERNAME: root
+      DB_USERNAME: postgres
       DB_PASSWORD: root
       SESSION_DRIVER: array
       CACHE_STORE: array
@@ -32,14 +33,16 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo_mysql
+          extensions: pdo_pgsql
           coverage: none
       - run: composer install --prefer-dist --no-interaction
       - run: cp .env.example .env && php artisan key:generate
       - name: Import SQL dump (also hashes passwords)
+        env:
+          PGPASSWORD: root
         run: |
-          for f in docker/mysql/init/*.sql; do
-            mysql -h127.0.0.1 -uroot -proot techmcrae < "$f"
+          for f in docker/postgres/init/*.sql; do
+            psql -h 127.0.0.1 -U postgres -d techmcrae -v ON_ERROR_STOP=1 -f "$f"
           done
       - run: php artisan test --log-junit junit.xml
       - uses: actions/upload-artifact@v4
@@ -54,13 +57,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The app reads .env.docker (env_file); Compose interpolates ${DB_*} from .env.
       - name: Prepare .env.docker
         run: |
           cp .env.docker.example .env.docker
           sed -i "s|^APP_KEY=.*|APP_KEY=base64:$(openssl rand -base64 32)|" .env.docker
           sed -i "s|^DB_PASSWORD=.*|DB_PASSWORD=ci_pass|" .env.docker
           sed -i "s|^DB_ROOT_PASSWORD=.*|DB_ROOT_PASSWORD=ci_root|" .env.docker
+          sed -i "s|^FACE_SERVICE_TOKEN=.*|FACE_SERVICE_TOKEN=$(openssl rand -hex 24)|" .env.docker
           cp .env.docker .env
 
       - name: Build and start
@@ -71,7 +74,7 @@ jobs:
           docker images techmcrae-app
           docker compose ps
           docker network ls | grep backend
-          docker volume ls | grep -E 'db_data|app_storage'
+          docker volume ls | grep -E 'pg_data|app_storage'
 
       - name: Health check
         run: curl -fsS http://localhost:8080/health
@@ -79,17 +82,24 @@ jobs:
       - name: Passwords hashed by init SQL
         run: |
           echo "SELECT COUNT(*) FROM employees WHERE password NOT LIKE '\$2y\$%';" \
-            | docker compose exec -T db sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" "$MARIADB_DATABASE" -N' \
+            | docker compose exec -T db sh -c 'psql -U postgres -d "$POSTGRES_DB" -tA' \
             | grep -x 0
+
+      - name: pgvector extension and face service are up
+        run: |
+          echo "SELECT extname FROM pg_extension WHERE extname='vector';" \
+            | docker compose exec -T db sh -c 'psql -U postgres -d "$POSTGRES_DB" -tA' \
+            | grep -x vector
+          docker compose exec -T face python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8000/health').read().decode())"
 
       - name: Persistence after container recreation
         run: |
-          q="INSERT INTO leave_requests (employee_id, leave_from, leave_to, leave_days, leave_type_id, reason) VALUES ('TMC0001', CURDATE(), CURDATE(), 1, 1, 'ci-persistence-probe');"
-          echo "$q" | docker compose exec -T db sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" "$MARIADB_DATABASE"'
+          q="INSERT INTO leave_requests (employee_id, leave_from, leave_to, leave_days, leave_type_id, reason) VALUES ('TMC0001', CURRENT_DATE, CURRENT_DATE, 1, 1, 'ci-persistence-probe');"
+          echo "$q" | docker compose exec -T db sh -c 'psql -U postgres -d "$POSTGRES_DB"'
           docker compose down
           docker compose up -d --wait
           echo "SELECT COUNT(*) FROM leave_requests WHERE reason='ci-persistence-probe';" \
-            | docker compose exec -T db sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" "$MARIADB_DATABASE" -N' \
+            | docker compose exec -T db sh -c 'psql -U postgres -d "$POSTGRES_DB" -tA' \
             | grep -x 1
 
       - name: Fault injection and recovery

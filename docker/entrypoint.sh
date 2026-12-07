@@ -14,10 +14,10 @@ if [ -z "$APP_KEY" ]; then
 fi
 
 # Wait for the database (max ~60s)
-DB_PORT="${DB_PORT:-3306}"
+DB_PORT="${DB_PORT:-5432}"
 echo "Waiting for database ${DB_HOST}:${DB_PORT}..."
 tries=0
-until php -r "try { new PDO('mysql:host='.getenv('DB_HOST').';port='.getenv('DB_PORT'), getenv('DB_USERNAME'), getenv('DB_PASSWORD')); exit(0);} catch (Exception \$e) { exit(1);}"; do
+until php -r "try { new PDO('pgsql:host='.getenv('DB_HOST').';port='.getenv('DB_PORT').';dbname='.getenv('DB_DATABASE'), getenv('DB_USERNAME'), getenv('DB_PASSWORD')); exit(0);} catch (Exception \$e) { exit(1);}"; do
     tries=$((tries + 1))
     if [ "$tries" -ge 30 ]; then
         echo "ERROR: database ${DB_HOST}:${DB_PORT} unreachable after 60s" >&2

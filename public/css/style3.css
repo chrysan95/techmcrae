@@ -1647,3 +1647,39 @@
     max-width: 2200px;
   }
 }
+
+/* ============================
+   ATTENDANCE VERIFICATION
+   ============================ */
+.verify-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 14px;
+    border-radius: 999px;
+    font-family: 'Poppins', sans-serif;
+    font-size: 0.8rem;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: default;
+}
+.verify-pill .material-symbols-rounded { font-size: 1rem; }
+.verify-ok      { background: #D4E5C0; color: #5B7E3C; }
+.verify-flagged { background: #F4C7C7; color: #8C3A3A; }
+.verify-none    { background: rgba(21,26,45,0.08); color: rgba(21,26,45,0.55); }
+
+.selfie-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--darkblue);
+    color: var(--white);
+    text-decoration: none;
+    margin: 0 2px;
+    transition: opacity .2s;
+}
+.selfie-link:hover { opacity: .8; }
+.selfie-link .material-symbols-rounded { font-size: 1.05rem; }

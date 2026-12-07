@@ -6,6 +6,7 @@ use App\Models\Employee;
 use App\Models\LeaveRequest;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 
 class AttendanceController extends Controller
 {
@@ -32,7 +33,6 @@ class AttendanceController extends Controller
 
             $totalHours = '—';
             if ($checkIn && $checkOut) {
-                // Parse correctly and force absolute value to prevent negative times
                 $ci = Carbon::parse($checkIn->attendance_hour);
                 $co = Carbon::parse($checkOut->attendance_hour);
                 $diff = abs($ci->diffInMinutes($co, false));
@@ -46,7 +46,21 @@ class AttendanceController extends Controller
                 $status = Carbon::parse($checkIn->attendance_hour)->gt(Carbon::parse('10:00:00')) ? 'Late' : 'On Time';
             }
 
-            // Append custom label identifier if user is an admin
+            $verified = $checkIn && $checkIn->liveness_passed;
+            $flagged  = ($checkIn && $checkIn->flagged) || ($checkOut && $checkOut->flagged);
+            $reasons  = collect([$checkIn?->flag_reason, $checkOut?->flag_reason])->filter()->unique()->implode('; ');
+
+            if (!$checkIn)      { $verify = '—';            $verifyClass = 'none'; }
+            elseif ($flagged)   { $verify = 'Flagged';      $verifyClass = 'flagged'; }
+            elseif ($verified)  { $verify = 'Face OK';      $verifyClass = 'ok'; }
+            else                { $verify = 'Not verified'; $verifyClass = 'none'; }
+
+            $verifyTitle = $checkIn ? trim(implode(' · ', array_filter([
+                $checkIn->face_distance !== null ? 'Face distance ' . number_format($checkIn->face_distance, 3) : null,
+                $checkIn->office_distance_m !== null ? $checkIn->office_distance_m . ' m from office' : null,
+                $reasons ?: null,
+            ]))) : '';
+
             $displayName = $emp->role === 'admin' ? $emp->name . ' (Admin)' : $emp->name;
 
             $records[] = [
@@ -58,6 +72,12 @@ class AttendanceController extends Controller
                 'check_out' => $checkOut ? Carbon::parse($checkOut->attendance_hour)->format('H:i') : null,
                 'total_hours' => $totalHours,
                 'status' => $status,
+                'verify' => $verify,
+                'verify_class' => $verifyClass,
+                'verify_title' => $verifyTitle,
+                'flagged' => $flagged,
+                'selfie_in' => (bool) $checkIn?->selfie_path,
+                'selfie_out' => (bool) $checkOut?->selfie_path,
             ];
         }
 
@@ -69,8 +89,21 @@ class AttendanceController extends Controller
             'late' => $records->where('status','Late')->count(),
             'absent' => $records->where('status','Absent')->count(),
             'on_leave' => $records->where('status','On Leave')->count(),
+            'flagged' => $records->where('flagged', true)->count(),
         ];
 
         return view('admin.attendance', compact('records','counts','date'));
+    }
+
+    public function selfie(string $employee, string $date, string $status)
+    {
+        $row = Attendance::where('employee_id', $employee)
+            ->where('attendance_date', $date)
+            ->where('status', $status === 'in' ? 'Check In' : 'Check Out')
+            ->first();
+
+        abort_unless($row && $row->selfie_path && Storage::disk('local')->exists($row->selfie_path), 404);
+
+        return Storage::disk('local')->response($row->selfie_path);
     }
 }

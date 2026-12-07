@@ -7,7 +7,8 @@ vendor
 .env
 .env.*
 !.env.example
-docker/mysql
+docker/postgres
+face-service
 storage/logs/*
 storage/framework/sessions/*
 storage/framework/views/*

@@ -33,7 +33,7 @@ class LeaveRequestController extends Controller
 
         // Fetch requests falling inside the period window based on 'requested_at'
         $requests = LeaveRequest::whereBetween('requested_at', [$startDate, $endDate])
-                                ->orderByRaw("FIELD(status, 'Pending', 'Approved', 'Rejected') ASC")
+                                ->orderByRaw("CASE status WHEN 'Pending' THEN 1 WHEN 'Approved' THEN 2 WHEN 'Rejected' THEN 3 ELSE 4 END")
                                 ->orderBy('id', 'desc')
                                 ->get();
 

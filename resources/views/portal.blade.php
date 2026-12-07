@@ -53,7 +53,7 @@
     <div class="clock-time" id="bigClock">{{ explode(' ', now('Asia/Jakarta')->format('H:i'))[0] }}<span class="wib">WIB</span></div>
 
     @if($clock['state'] === 'clocked_in')
-        <button class="clock-circle state-clocked_in" data-open-modal="clockOutModal" title="Clock Out">
+        <button class="clock-circle state-clocked_in" data-open-modal="{{ $faceEnrolled ? 'clockOutModal' : 'faceEnrollModal' }}">
             <span class="material-symbols-rounded">stop</span>
         </button>
     @elseif($clock['state'] === 'day_complete')
@@ -61,7 +61,7 @@
             <span class="material-symbols-rounded">{{ $clock['met_expected'] ? 'check' : 'close' }}</span>
         </div>
     @else
-        <button class="clock-circle state-ready_to_clock_in" data-open-modal="clockInModal" title="Clock In">
+        <button class="clock-circle state-ready_to_clock_in" data-open-modal="{{ $faceEnrolled ? 'clockInModal' : 'faceEnrollModal' }}">
             <span class="material-symbols-rounded">play_arrow</span>
         </button>
     @endif
@@ -313,7 +313,7 @@
             <div class="cm-banner-date" id="headerDateMirror">{{ $headerDate }}</div>
             <div class="cm-banner-time" id="ciNow">{{ now('Asia/Jakarta')->format('H:i') }}</div>
         </div>
-        <form action="{{ url('/portal/clock-in') }}" method="POST" id="clockInForm">
+        <form action="{{ url('/portal/clock-in') }}" method="POST" id="clockInForm" data-face-action="clock-in">
             @csrf
             <input type="hidden" name="type" id="ciType" value="WFO">
             <div class="cm-choices">
@@ -326,10 +326,22 @@
                     <div class="cm-choice-main">Home</div>
                 </div>
             </div>
+
+            <div class="cm-camera" data-camera>
+                <video class="cm-video" autoplay playsinline muted></video>
+                <div class="cm-face-guide"></div>
+                <div class="cm-cam-prompt"><span class="material-symbols-rounded cm-cam-icon">photo_camera</span><span class="cm-cam-text">Starting camera…</span></div>
+            </div>
+            <div class="cm-loc" data-location>
+                <span class="material-symbols-rounded">location_searching</span>
+                <span class="cm-loc-text">Getting your location…</span>
+            </div>
+            <div class="cm-cam-error" data-camera-error></div>
+
             <div class="modal-actions">
                 <button type="button" class="btn-cancel" data-close-modal>Cancel</button>
-                <button type="submit" class="btn-confirm btn-confirm-green">
-                    <span class="material-symbols-rounded">check</span>Confirm Clock In
+                <button type="submit" class="btn-confirm btn-confirm-green" disabled>
+                    <span class="material-symbols-rounded">face</span>Verify &amp; Clock In
                 </button>
             </div>
         </form>
@@ -357,12 +369,50 @@
             <div class="lbl">Worked Today</div>
             <div class="val" id="coWorked">{{ $clock['worked'] !== '—' ? $clock['worked'] : '00:00:00' }}</div>
         </div>
-        <form action="{{ url('/portal/clock-out') }}" method="POST">
+        <form action="{{ url('/portal/clock-out') }}" method="POST" id="clockOutForm" data-face-action="clock-out">
             @csrf
+            <div class="cm-camera cm-camera-red" data-camera>
+                <video class="cm-video" autoplay playsinline muted></video>
+                <div class="cm-face-guide"></div>
+                <div class="cm-cam-prompt"><span class="material-symbols-rounded cm-cam-icon">photo_camera</span><span class="cm-cam-text">Starting camera…</span></div>
+            </div>
+            <div class="cm-cam-error" data-camera-error></div>
+
             <div class="modal-actions">
                 <button type="button" class="btn-cancel" data-close-modal>Cancel</button>
-                <button type="submit" class="btn-confirm btn-confirm-red">
-                    <span class="material-symbols-rounded">check</span>Confirm Clock Out
+                <button type="submit" class="btn-confirm btn-confirm-red" disabled>
+                    <span class="material-symbols-rounded">face</span>Verify &amp; Clock Out
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- FACE ENROLLMENT -->
+<div class="modal-overlay" id="faceEnrollModal">
+    <div class="modal clock-modal">
+        <div class="cm-banner cm-banner-dark">
+            <div class="cm-banner-date">One-time setup</div>
+            <div class="cm-banner-title">Register Your Face</div>
+        </div>
+        <ul class="cm-steps">
+            <li><span class="material-symbols-rounded">center_focus_strong</span>Look straight at the camera</li>
+            <li><span class="material-symbols-rounded">swap_horiz</span>Turn your head when asked</li>
+            <li><span class="material-symbols-rounded">verified_user</span>Used only to verify your attendance</li>
+        </ul>
+        <form action="{{ url('/portal/face/enroll') }}" method="POST" id="faceEnrollForm" data-face-action="enroll">
+            @csrf
+            <div class="cm-camera cm-camera-dark" data-camera>
+                <video class="cm-video" autoplay playsinline muted></video>
+                <div class="cm-face-guide"></div>
+                <div class="cm-cam-prompt"><span class="material-symbols-rounded cm-cam-icon">photo_camera</span><span class="cm-cam-text">Starting camera…</span></div>
+            </div>
+            <div class="cm-cam-error" data-camera-error></div>
+
+            <div class="modal-actions">
+                <button type="button" class="btn-cancel" data-close-modal>Cancel</button>
+                <button type="submit" class="btn-confirm btn-confirm-blue" disabled>
+                    <span class="material-symbols-rounded">face</span>Start Registration
                 </button>
             </div>
         </form>
@@ -432,6 +482,16 @@
     </div>
 </div>
 
+<!-- SUCCESS: FACE ENROLLED -->
+<div class="modal-overlay" id="successEnrollModal">
+    <div class="modal success-modal">
+        <div class="success-icon dark"><span class="material-symbols-rounded">verified_user</span></div>
+        <div class="success-title dark">Face registered!</div>
+        <div class="success-sub">You can clock in now.</div>
+        <button class="success-btn" data-close-modal onclick="location.href='{{ url('/portal') }}'">Got it</button>
+    </div>
+</div>
+
 <!-- SUCCESS: LEAVE -->
 <div class="modal-overlay" id="successLeaveModal">
     <div class="modal success-modal">
@@ -462,7 +522,16 @@
         checkInEpochMs:  @json($clock['check_in_epoch_ms']),
         expectedEpochMs: @json($clock['expected_epoch_ms']),
         openModal:       @json($portalOpenModal),
-        leaveError:      @json($portalLeaveError ?: null)
+        leaveError:      @json($portalLeaveError ?: null),
+        face: {
+            enrolled:     @json($faceEnrolled),
+            enrollFrames: @json(config('services.face.enroll_frames')),
+            challengeUrl: @json(url('/portal/face/challenge')),
+            enrollUrl:    @json(url('/portal/face/enroll')),
+            clockInUrl:   @json(url('/portal/clock-in')),
+            clockOutUrl:  @json(url('/portal/clock-out'))
+        },
+        office: @json($office)
     };
 </script>
 <script src="{{ asset('portal.js') }}?v={{ filemtime(public_path('portal.js')) }}"></script>

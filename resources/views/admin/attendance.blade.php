@@ -27,6 +27,7 @@
             <button class="filter-tab" data-filter="late">Late <span class="tab-count">{{ $counts['late'] }}</span></button>
             <button class="filter-tab" data-filter="absent">Absent <span class="tab-count">{{ $counts['absent'] }}</span></button>
             <button class="filter-tab" data-filter="on-leave">On Leave <span class="tab-count">{{ $counts['on_leave'] }}</span></button>
+            <button class="filter-tab" data-filter="flagged">Flagged <span class="tab-count">{{ $counts['flagged'] }}</span></button>
         </div>
         <div class="search-box">
             <span class="material-symbols-rounded">search</span>
@@ -46,12 +47,13 @@
                     <th>Clock Out <span class="sort-icon">⇅</span></th>
                     <th>Total Hours <span class="sort-icon">⇅</span></th>
                     <th>Status</th>
-                    <th></th>
+                    <th>Verification</th>
+                    <th>Selfie</th>
                 </tr>
             </thead>
             <tbody>
                 @forelse($records as $r)
-                <tr>
+                <tr data-flagged="{{ $r['flagged'] ? '1' : '0' }}">
                     <td class="cell-id">{{ $r['employee_id'] }}</td>
                     <td class="cell-name">{{ $r['name'] }}</td>
                     <td>{{ \Carbon\Carbon::parse($r['date'])->format('d M Y') }}</td>
@@ -66,10 +68,32 @@
                     <td>
                         <span class="status-pill status-{{ str_replace(' ', '-', strtolower($r['status'])) }}">{{ $r['status'] }}</span>
                     </td>
+                    <td>
+                        <span class="verify-pill verify-{{ $r['verify_class'] }}" title="{{ $r['verify_title'] }}">
+                            @if($r['verify_class'] === 'ok')
+                                <span class="material-symbols-rounded">verified_user</span>
+                            @elseif($r['verify_class'] === 'flagged')
+                                <span class="material-symbols-rounded">flag</span>
+                            @endif
+                            {{ $r['verify'] }}
+                        </span>
+                    </td>
+                    <td class="cell-actions">
+                        @if($r['selfie_in'])
+                            <a class="selfie-link" href="{{ url("/attendance/selfie/{$r['employee_id']}/{$r['date']}/in") }}" target="_blank" title="Clock-in selfie">
+                                <span class="material-symbols-rounded">login</span>
+                            </a>
+                        @endif
+                        @if($r['selfie_out'])
+                            <a class="selfie-link" href="{{ url("/attendance/selfie/{$r['employee_id']}/{$r['date']}/out") }}" target="_blank" title="Clock-out selfie">
+                                <span class="material-symbols-rounded">logout</span>
+                            </a>
+                        @endif
+                    </td>
                 </tr>
                 @empty
                 <tr>
-                    <td colspan="9">
+                    <td colspan="10">
                         <div class="empty-state">
                             <div class="empty-icon"><span class="material-symbols-rounded">error</span></div>
                             <div class="empty-title">No records found</div>

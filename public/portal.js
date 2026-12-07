@@ -70,11 +70,245 @@
   tickClock(); tickWorked();
 
   // ----------------------------------------------------------
+  //  FACE CAMERA — enrollment, clock in, clock out
+  // ----------------------------------------------------------
+  var FaceCam = (function () {
+    const FACE   = CFG.face || {};
+    const OFFICE = CFG.office || {};
+    const csrf   = $('meta[name="csrf-token"]')?.content || '';
+    const sleep  = ms => new Promise(r => setTimeout(r, ms));
+    const IDLE   = ['face', 'Position your face inside the oval'];
+
+    let stream = null;
+    let geo    = null;
+    let busy   = false;
+
+    function els(modal) {
+      return {
+        box:   modal.querySelector('[data-camera]'),
+        video: modal.querySelector('.cm-video'),
+        icon:  modal.querySelector('.cm-cam-icon'),
+        text:  modal.querySelector('.cm-cam-text'),
+        error: modal.querySelector('[data-camera-error]'),
+        loc:   modal.querySelector('[data-location]'),
+        btn:   modal.querySelector('form[data-face-action] .btn-confirm'),
+      };
+    }
+
+    function prompt(modal, icon, text, state) {
+      const e = els(modal);
+      if (e.icon) e.icon.textContent = icon;
+      if (e.text) e.text.textContent = text;
+      if (e.box) {
+        e.box.classList.remove('is-live', 'is-turn', 'is-busy');
+        if (state) e.box.classList.add(state);
+      }
+    }
+
+    function error(modal, msg) {
+      const e = els(modal);
+      if (e.error) e.error.textContent = msg || '';
+    }
+
+    function flash(modal) {
+      const box = els(modal).box;
+      if (!box) return;
+      box.classList.remove('is-flash');
+      void box.offsetWidth;
+      box.classList.add('is-flash');
+    }
+
+    async function start(modal) {
+      const e = els(modal);
+      error(modal, '');
+      if (e.btn) e.btn.disabled = true;
+
+      if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+        prompt(modal, 'no_photography', 'Camera unavailable');
+        error(modal, 'The camera needs HTTPS. Open the portal through the ngrok link or http://localhost.');
+        return;
+      }
+      try {
+        stream = stream || await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        e.video.srcObject = stream;
+        await e.video.play().catch(() => {});
+        prompt(modal, IDLE[0], IDLE[1], 'is-live');
+        if (e.btn) e.btn.disabled = false;
+      } catch (err) {
+        prompt(modal, 'no_photography', 'Camera blocked');
+        error(modal, 'Allow camera access in your browser, then reopen this window.');
+      }
+    }
+
+    function stop() {
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      stream = null;
+      $$('.cm-video').forEach(v => { v.srcObject = null; });
+    }
+
+    function grab(video) {
+      const w = video.videoWidth || 640;
+      const h = video.videoHeight || 480;
+      const k = Math.min(1, 640 / Math.max(w, h));
+      const c = document.createElement('canvas');
+      c.width = Math.round(w * k);
+      c.height = Math.round(h * k);
+      c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+      return new Promise(res => c.toBlob(res, 'image/jpeg', 0.9));
+    }
+
+    function distanceM(lat1, lng1, lat2, lng2) {
+      const r = 6371000, rad = d => d * Math.PI / 180;
+      const a = Math.sin(rad(lat2 - lat1) / 2) ** 2 +
+                Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lng2 - lng1) / 2) ** 2;
+      return 2 * r * Math.asin(Math.min(1, Math.sqrt(a)));
+    }
+    const fmtDist = d => d < 1000 ? `${d} m` : `${(d / 1000).toFixed(1)} km`;
+
+    function locate(modal) {
+      const chip = els(modal).loc;
+      const set = (cls, icon, text) => {
+        if (!chip) return;
+        chip.className = 'cm-loc ' + cls;
+        chip.querySelector('.material-symbols-rounded').textContent = icon;
+        chip.querySelector('.cm-loc-text').textContent = text;
+      };
+
+      geo = null;
+      if (!navigator.geolocation) {
+        set('bad', 'location_off', 'Location is not supported by this browser');
+        return;
+      }
+      set('', 'location_searching', 'Getting your location…');
+      navigator.geolocation.getCurrentPosition(pos => {
+        geo = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy };
+        const d = Math.round(distanceM(geo.lat, geo.lng, OFFICE.lat, OFFICE.lng));
+        const near = d <= OFFICE.radius;
+        set(near ? 'ok' : 'warn', near ? 'where_to_vote' : 'location_on',
+            `${fmtDist(d)} from the office · accuracy ±${Math.round(geo.accuracy)} m`);
+      }, () => {
+        set('bad', 'location_off', 'Location is off. It is required for Work From Office.');
+      }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+    }
+
+    async function call(url, opts) {
+      const res = await fetch(url, Object.assign({
+        credentials: 'same-origin',
+        headers: {
+          'Accept': 'application/json',
+          'X-CSRF-TOKEN': csrf,
+          'X-Requested-With': 'XMLHttpRequest',
+          'ngrok-skip-browser-warning': '1'
+        }
+      }, opts));
+
+      let data = {};
+      try { data = await res.json(); } catch (_) {}
+
+      if (!res.ok) {
+        const first = data.errors ? Object.values(data.errors)[0]?.[0] : null;
+        if (res.status === 419) throw new Error('Session expired. Refresh the page and try again.');
+        throw new Error(first || data.message || `Request failed (${res.status}).`);
+      }
+      return data;
+    }
+
+    async function run(modal, form) {
+      if (busy) return;
+      busy = true;
+
+      const e = els(modal);
+      const action = form.dataset.faceAction;
+      const fronts = action === 'enroll' ? (FACE.enrollFrames || 3) : 1;
+      const url = { 'clock-in': FACE.clockInUrl, 'clock-out': FACE.clockOutUrl, 'enroll': FACE.enrollUrl }[action];
+      if (e.btn) e.btn.disabled = true;
+      error(modal, '');
+
+      try {
+        const ch = await call(FACE.challengeUrl, { method: 'GET' });
+
+        for (let i = 3; i >= 1; i--) {
+          prompt(modal, 'center_focus_strong', `Look straight at the camera · ${i}`, 'is-live');
+          await sleep(800);
+        }
+        const frames = [];
+        for (let i = 0; i < fronts; i++) {
+          frames.push(await grab(e.video));
+          flash(modal);
+          await sleep(400);
+        }
+
+        const left = ch.direction === 'left';
+        prompt(modal, left ? 'arrow_back' : 'arrow_forward', `Now turn your head ${left ? 'left' : 'right'}`, 'is-turn');
+        await sleep(2000);
+        frames.push(await grab(e.video));
+        flash(modal);
+
+        prompt(modal, 'hourglass_top', 'Verifying…', 'is-busy');
+
+        const fd = new FormData(form);
+        fd.append('nonce', ch.nonce);
+        frames.forEach((blob, i) => fd.append('frames[]', blob, `frame${i}.jpg`));
+        if (geo) {
+          fd.append('lat', geo.lat);
+          fd.append('lng', geo.lng);
+          fd.append('accuracy', geo.accuracy);
+        }
+
+        const res = await call(url, { method: 'POST', body: fd });
+        const next = {
+          success_clock_in: 'successClockInModal',
+          success_clock_out: 'successClockOutModal',
+          success_enroll: 'successEnrollModal'
+        }[res.modal];
+
+        busy = false;
+        closeModal(modal);
+        if (next) openModal(next);
+      } catch (err) {
+        prompt(modal, IDLE[0], IDLE[1], 'is-live');
+        error(modal, err.message || 'Something went wrong. Please try again.');
+        if (e.btn) e.btn.disabled = false;
+      } finally {
+        busy = false;
+        if (!modal.classList.contains('open')) stop();
+      }
+    }
+
+    $$('form[data-face-action]').forEach(form => {
+      form.addEventListener('submit', ev => {
+        ev.preventDefault();
+        run(form.closest('.modal-overlay'), form);
+      });
+    });
+
+    return {
+      open(modal) {
+        start(modal);
+        if (modal.querySelector('form[data-face-action]')?.dataset.faceAction !== 'enroll') locate(modal);
+      },
+      close()      { if (!busy) stop(); }
+    };
+  })();
+
+  // ----------------------------------------------------------
   //  Generic modal open / close
   // ----------------------------------------------------------
-  function openModal(id) { const el = $('#' + id); if (el) el.classList.add('open'); }
-  function closeModal(el) { el.classList.remove('open'); }
-
+  function openModal(id) {
+    const el = $('#' + id);
+    if (!el) return;
+    el.classList.add('open');
+    if (el.querySelector('[data-camera]')) FaceCam.open(el);
+  }
+  function closeModal(el) {
+    if (!el) return;
+    el.classList.remove('open');
+    if (el.querySelector('[data-camera]')) FaceCam.close(el);
+  }
+  
   $$('[data-open-modal]').forEach(btn =>
     btn.addEventListener('click', () => openModal(btn.dataset.openModal)));
 
@@ -216,6 +450,7 @@
       success_clock_in: 'successClockInModal',
       success_clock_out: 'successClockOutModal',
       success_leave: 'successLeaveModal',
+      success_enroll: 'successEnrollModal',
       request_leave: 'requestLeaveModal'
     };
     const id = map[CFG.openModal];

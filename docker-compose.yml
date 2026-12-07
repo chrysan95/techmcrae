@@ -1,12 +1,14 @@
 services:
   app:
     build: .
-    image: techmcrae-app:1.0
+    image: techmcrae-app:1.1
     container_name: techmcrae-app
     env_file: .env.docker
     environment:
+      DB_CONNECTION: pgsql
       DB_HOST: db
-      DB_PORT: 3306
+      DB_PORT: 5432
+      FACE_SERVICE_URL: http://face:8000
       LOG_CHANNEL: stderr
     ports:
       - "8080:80"
@@ -15,25 +17,37 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      face:
+        condition: service_healthy
     networks: [backend]
     restart: unless-stopped
 
   db:
-    image: mariadb:10.11
+    image: pgvector/pgvector:pg17
     container_name: techmcrae-db
     environment:
-      MARIADB_DATABASE: ${DB_DATABASE}
-      MARIADB_USER: ${DB_USERNAME}
-      MARIADB_PASSWORD: ${DB_PASSWORD}
-      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      POSTGRES_DB: ${DB_DATABASE}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_ROOT_PASSWORD}
+      APP_DB_USER: ${DB_USERNAME}
+      APP_DB_PASSWORD: ${DB_PASSWORD}
     volumes:
-      - db_data:/var/lib/mysql
-      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
+      - pg_data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 30
+    networks: [backend]
+    restart: unless-stopped
+
+  face:
+    build: ./face-service
+    image: techmcrae-face:1.0
+    container_name: techmcrae-face
+    environment:
+      FACE_SERVICE_TOKEN: ${FACE_SERVICE_TOKEN}
     networks: [backend]
     restart: unless-stopped
 
@@ -41,7 +55,7 @@ services:
     image: ngrok/ngrok:latest
     container_name: techmcrae-ngrok
     profiles: ["tunnel"]
-    command: http app:80
+    command: ${NGROK_COMMAND:-http app:80}
     environment:
       NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN}
     ports:
@@ -55,5 +69,5 @@ networks:
   backend:
 
 volumes:
-  db_data:
+  pg_data:
   app_storage:

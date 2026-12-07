@@ -48,6 +48,8 @@ Route::middleware(['auth'])->group(function () {
 
     Route::get('/portal', [EmpPortalController::class, 'index'])->name('employee.portal');
 
+    Route::get('/portal/face/challenge', [EmpPortalController::class, 'faceChallenge']);
+    Route::post('/portal/face/enroll',   [EmpPortalController::class, 'enrollFace']);
     Route::post('/portal/clock-in',  [EmpPortalController::class, 'clockIn']);
     Route::post('/portal/clock-out', [EmpPortalController::class, 'clockOut']);
     Route::post('/portal/leave-request', [EmpPortalController::class, 'requestLeave']);
@@ -72,4 +74,6 @@ Route::middleware(['auth', 'role:admin'])->group(function () {
     Route::get('/employees', [EmployeeController::class, 'index'])->name('admin.employees');
 
     Route::get('/attendance/records', [AttendanceController::class, 'index'])->name('admin.attendance');
+    Route::get('/attendance/selfie/{employee}/{date}/{status}', [AttendanceController::class, 'selfie'])
+        ->where(['date' => '\d{4}-\d{2}-\d{2}', 'status' => 'in|out']);
 });

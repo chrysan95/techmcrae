@@ -54,6 +54,17 @@ class PrometheusServiceProvider extends ServiceProvider
                 ->where('status', 'Check In')
                 ->where('type', 'WFO')
                 ->count());
+        
+        Prometheus::addGauge('Flagged attendances today')
+            ->helpText('Clock-ins/outs today that passed face check but were flagged for review')
+            ->value(fn () => DB::table('attendances')
+                ->whereDate('attendance_date', $today())
+                ->where('flagged', true)
+                ->count());
+
+        Prometheus::addGauge('Registered faces')
+            ->helpText('Employees with a face enrolled in the vector store')
+            ->value(fn () => DB::table('face_embeddings')->distinct()->count('employee_id'));
 
         Prometheus::addGauge('Checked in today WFH')
             ->helpText('Employees who checked in today from home')
