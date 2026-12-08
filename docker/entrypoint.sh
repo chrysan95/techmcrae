@@ -15,7 +15,7 @@ fi
 
 # Wait for the database (docker compose only). Set DB_WAIT=false on Vercel:
 # the container must open port 80 within ~28s or the request fails.
-if [ "${DB_WAIT:-true}" = "true" ]; then
+if [ "${DB_WAIT:-false}" = "true" ]; then
     DB_PORT="${DB_PORT:-5432}"
     echo "Waiting for database ${DB_HOST}:${DB_PORT}..."
     tries=0
