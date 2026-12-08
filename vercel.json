@@ -1,0 +1,25 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "app": {
+      "root": "./",
+      "entrypoint": "Dockerfile",
+      "bindings": [
+        {
+          "type": "service",
+          "service": "face",
+          "format": "url",
+          "env": "FACE_SERVICE_URL"
+        }
+      ]
+    },
+    "face": {
+      "root": "face-service/",
+      "entrypoint": "Dockerfile",
+      "command": ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "80", "--workers", "1"]
+    }
+  },
+  "rewrites": [
+    { "source": "/(.*)", "destination": { "service": "app" } }
+  ]
+}
